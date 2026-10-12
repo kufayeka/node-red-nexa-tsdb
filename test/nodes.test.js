@@ -117,15 +117,16 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer().l
             assert.deepStrictEqual([st['Vib.X'], st.Plain, st['L1.Speed']], ['memory', 'disk', 'disk']);
             assert.strictEqual(svc.pid, pid);
         });
-        await ok('the service crashes: a new one starts, the client connects again by itself, every point is there; writes refused meanwhile are said', async () => {
+        await ok('the service crashes: a new one starts, the client connects again by itself, every point is there; what was written meanwhile waited in the buffer and arrived', async () => {
             const before = svc.pid;
             svc.crash();
             assert.ok(await until(() => !db.engine.connected, 5000), 'the client sees the service gone');
-            const refusedNow = db.engine.write('L1.Speed', Date.now(), 1);
-            assert.strictEqual(refusedNow, false, 'a write while it is down is refused (not lost silently)');
-            assert.ok(/not reachable/.test(db.engine.lastOverload.reason));
+            const during = Date.now();
+            assert.strictEqual(db.engine.write('L1.During', during, 42), true, 'a write while it is down is kept (store and forward)');
             assert.ok(await until(() => svc.pid && svc.pid !== before && db.engine.connected, 20000), 'a new service, connected again');
             assert.ok(await until(async () => (await db.engine.query({ tags: ['L1.Speed'], from: T - 1000, to: T + 10000, mode: 'raw' }))['L1.Speed'].v.length === 2, 20000));
+            assert.ok(await until(async () => (await db.engine.query({ tags: ['L1.During'], from: during - 1, to: during + 1, mode: 'raw' }))['L1.During'].v[0] === 42, 20000), 'the point of the gap arrived');
+            assert.strictEqual(db.engine.overload, 0, 'nothing refused');
             assert.ok(db.engine.write('L1.After', Date.now(), 7));
             assert.ok(await until(async () => (await db.engine.tags()).some((t) => t.name === 'L1.After')));
         });

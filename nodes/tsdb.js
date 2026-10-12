@@ -41,7 +41,10 @@ module.exports = function (RED) {
         };
         const svc = host.service(RED);
         node.service = svc;
-        node.engine = connectHistorian({ host: svc.host, port: svc.port, token: svc.token, name: node.name, configure: { dir: node.dir, opts } });
+        // store and forward: what is written while the service is not reachable waits in a file of this node (it survives a restart)
+        const bufferMB = num(RED.settings && RED.settings.tsdbService && RED.settings.tsdbService.bufferMB, 512);
+        node.engine = connectHistorian({ host: svc.host, port: svc.port, token: svc.token, name: node.name, configure: { dir: node.dir, opts },
+            bufferFile: path.join(svc.home, 'buffer', String(n.id).replace(/[^\w.-]+/g, '_') + '.buf'), maxBufferBytes: bufferMB * 1048576 });
         node.engine.onError = (e) => node.warn('historian: ' + e.message);
         node.engine.ready.then((m) => {
             node.log('historian connected: ' + m.dir + ' (' + m.tags + ' tags' + (m.recovered ? ', ' + m.recovered + ' points recovered' : '') + ')');
@@ -79,6 +82,7 @@ module.exports = function (RED) {
         // the database's counts (the worker reports them every second); late / wrong-type points are refused there
         const timer = setInterval(() => {
             const st = db && db.engine ? db.engine.stats : null;
+            if (st && st.buffered) { node.status({ fill: 'yellow', shape: 'ring', text: st.buffered.toLocaleString() + ' points in the buffer' + (st.connected ? ', sending' : ' (the historian service is not reachable)') }); return; }
             if (!st || (!st.points && !nested)) return;
             const refused = (st.late || 0) + (st.badType || 0) + (st.overload || 0);
             if (st.down) { node.status({ fill: 'red', shape: 'ring', text: 'restarting after an I/O error: ' + String(st.down).slice(0, 60) }); return; }

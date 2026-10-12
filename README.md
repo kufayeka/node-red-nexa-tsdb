@@ -122,7 +122,15 @@ The database is held by **one process of its own**, the historian service (`lib/
   that connects fills it in (its folder: existing data stays where it is). A database node with another folder is told that its folder is not used; one with other options
   (RAM patterns, retention, WAL, checkpoint) restarts the engine with them.
 - **Never down for good.** If the engine's worker stops (an error opening the folder, a crash) the service opens it again (1 s, doubling up to 30 s). If the service process
-  stops, Node-RED starts a new one; the clients connect again by themselves. A write while the service is not reachable is refused and said (the store node's error and status).
+  stops, Node-RED starts a new one; the clients connect again by themselves.
+- **Store and forward** (`lib/buffer.js`): what is written while the service is not reachable waits in a file of the database node
+  (`<userDir>/historian-service/buffer/<node id>.buf`) and is sent when it is back, **in the order written**: the new points queue behind the
+  buffer until it is empty (the engine refuses a point older than the last one of its tag). The file survives a restart of Node-RED. The
+  store node's status shows the points waiting. Full (`tsdbService.bufferMB`, default 512 MB): refused and said.
+- **An acknowledgement means "on disk".** The service answers a batch only after the engine's next WAL flush (`walFlushMs`), so a crash of
+  the service loses nothing a client has already let go of; a batch not acknowledged when the connection goes is sent again (the same
+  time and value: a replace). Tested by killing the service in the middle of a stream: every point once, in order.
+- A query does not see the points still in the buffer.
 - **One holder per machine.** A second Node-RED with the same port finds the service there and uses it (its own child steps back: the port is taken); when that one ends, it starts its own.
 - **Protocol** (`lib/wire.js`): frames on one TCP connection, `u32 length | u8 kind | body`. Points go as batches of typed arrays (a tag name crosses once per
   connection, then its number); calls and answers as JSON. TCP, not UDP: a historian must not lose a point without knowing it, and TCP pushes back when the service is busy.
@@ -134,8 +142,9 @@ The database is held by **one process of its own**, the historian service (`lib/
 | `tsdbService.host` | `127.0.0.1` | where it listens (and where the nodes connect) |
 | `tsdbService.home` | `<userDir>/historian-service` | its settings file and token |
 | `tsdbService.token` | made once | the token clients must give |
+| `tsdbService.bufferMB` | `512` | the most a database node keeps on disk while the service is not reachable |
 
-Not built yet: a buffer on disk on the client (points written while the service restarts are kept and sent afterwards), the event engine in the same service, the
+Not built yet: the event engine in the same service, the
 settings in a sidebar tab with Download / Upload as JSON, and patterns with `+ # !`.
 
 ## Writing data
