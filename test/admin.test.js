@@ -219,4 +219,20 @@ ok('stats and tags', () => {
     e.close();
 });
 
+ok('a tag dropped before its name reached the tags log stays dropped after a crash (its name is written first, then the drop)', () => {
+    const dir = tmp();
+    let e = open(dir);
+    const t = NOW - H;
+    e.write('Keep', t, 1);
+    e.write('Gone', t, 2);                 // a new tag: its name waits for the next WAL flush
+    admin.run(e, { op: 'dropTag', tags: 'Gone' });
+    e.flushWal();                          // the WAL (with Gone's point) and the names go to disk
+    crash(e);
+    e = open(dir);
+    assert.deepStrictEqual(e.tagList().map((x) => x.name), ['Keep'], 'Gone does not come back from the WAL');
+    assert.deepStrictEqual(Q.run(e, { tags: 'Keep', from: t - 1, to: t + 1, mode: 'raw' }, NOW).Keep.v, [1]);
+    e.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
 console.log(`\n${passed} passed\nALL OK`);
