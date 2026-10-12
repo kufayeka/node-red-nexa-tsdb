@@ -120,7 +120,7 @@ const HOUR = 3600000;
     // the store node: a point the historian refuses (overload) is an error on the message, and with "changes only" it is tried again
     {
         const types = {}, nodes = {};
-        const RED = { settings: { userDir: tmp() }, nodes: { registerType: (n, f) => { types[n] = f; }, createNode: (node, n) => { node._h = {}; node.on = (ev, f) => { node._h[ev] = f; }; node.status = () => {}; node.error = () => {}; node.log = () => {}; node.warn = () => {}; nodes[n.id] = node; }, getNode: (id) => nodes[id] } };
+        const RED = { settings: { userDir: tmp(), tsdbService: { port: await new Promise((resolve) => { const s = require('net').createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }) } }, nodes: { registerType: (n, f) => { types[n] = f; }, createNode: (node, n) => { node._h = {}; node.on = (ev, f) => { node._h[ev] = f; }; node.status = () => {}; node.error = () => {}; node.log = () => {}; node.warn = () => {}; nodes[n.id] = node; }, getNode: (id) => nodes[id] } };
         require('../nodes/tsdb')(RED);
         const cfg = {}; types['tsdb-config'].call(cfg, { id: 'c', name: 'r' }); await cfg.engine.ready;
         const store = {}; types['tsdb-store'].call(store, { id: 's', db: 'c', changesOnly: true });
@@ -136,6 +136,7 @@ const HOUR = 3600000;
         });
         store._h.close();
         await new Promise((res) => cfg._h.close(res));
+        await cfg.service.stop();
     }
     console.log('\n' + passed + ' passed\nALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

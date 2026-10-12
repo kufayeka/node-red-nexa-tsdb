@@ -57,7 +57,7 @@ const MIN = 60000, HOUR = 3600000, T0 = Date.UTC(2026, 0, 1);
         assert.deepStrictEqual([r[0].ok, r[0].result.W.count[0], r[0].result.W.last[0], r[1].ok], [true, 120, 119, false]);
         await db.close();
         const types = {}, nodes = {};
-        const RED = { settings: { userDir: tmp() }, nodes: { registerType: (n, f) => { types[n] = f; }, createNode: (node, n) => { node._h = {}; node.on = (ev, f) => { node._h[ev] = f; }; node.status = (s) => { node.lastStatus = s; }; node.error = () => {}; node.log = () => {}; node.warn = () => {}; nodes[n.id] = node; }, getNode: (id) => nodes[id] } };
+        const RED = { settings: { userDir: tmp(), tsdbService: { port: await new Promise((resolve) => { const s = require('net').createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }) } }, nodes: { registerType: (n, f) => { types[n] = f; }, createNode: (node, n) => { node._h = {}; node.on = (ev, f) => { node._h[ev] = f; }; node.status = (s) => { node.lastStatus = s; }; node.error = () => {}; node.log = () => {}; node.warn = () => {}; nodes[n.id] = node; }, getNode: (id) => nodes[id] } };
         require('../nodes/tsdb')(RED);
         const cfg = {}; types['tsdb-config'].call(cfg, { id: 'c', name: 'b' }); await cfg.engine.ready;
         const now = Date.now() - 2 * HOUR;                              // recent: the node's database keeps raw points for 30 days
@@ -69,6 +69,7 @@ const MIN = 60000, HOUR = 3600000, T0 = Date.UTC(2026, 0, 1);
         assert.strictEqual(sent.payload[0].result.N.count[0], 60); assert.strictEqual(sent.payload[1].result.N.last[0], 59);
         assert.match(qn.lastStatus.text, /3 queries, 1 failed/);
         await new Promise((res) => cfg._h.close(res));
+        await cfg.service.stop();
     });
     console.log('\n' + passed + ' passed\nALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

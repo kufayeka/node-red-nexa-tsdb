@@ -1,12 +1,14 @@
 'use strict';
 // Node-RED nodes of the historian core:
-//   tsdb-config   a database (a folder): opened on deploy, closed (checkpointed) on redeploy / stop
+//   tsdb-config   a CLIENT of the historian service: the service (lib/service.js, started by lib/host.js once per Node-RED process)
+//                 holds the folder; a deploy, a switched flows file or two database nodes only connect and disconnect
 //   tsdb-store    msg -> points:  topic + payload (+ timestamp), or an array of { tag, ts, value }, or { tag: value }
 //   tsdb-query    msg.query (merged over the node's own query) -> msg.payload
 // The core is pure: ts, tag, value (number, bool, string). A nested object is not split here (the asset layer does that).
-// The engine runs in a worker thread (lib/worker.js): writes are batched to it, queries are answered by it.
+// The engine runs in the service's worker thread; writes are batched to it over TCP (lib/remote.js), queries are answered by it.
 const path = require('path');
-const { openHistorian } = require('../lib/client');
+const { connectHistorian } = require('../lib/remote');
+const host = require('../lib/host');
 
 module.exports = function (RED) {
     function toMs(x) {
@@ -31,19 +33,22 @@ module.exports = function (RED) {
             if (typeof x === 'string') { try { x = JSON.parse(x || '[]'); } catch (e) { node.error(name + ': not JSON (' + e.message + ')'); x = []; } }
             return Array.isArray(x) ? x.filter((r) => r && r.pattern) : [];
         };
-        node.engine = openHistorian(node.dir, {
+        const opts = {
             rawDays: num(n.rawDays, 30), indexDays: num(n.indexDays, 365),
             walFlushMs: num(n.walFlushMs, 1000), checkpointMs: num(n.checkpointMs, 60000),
             rules: list('disk retention rules', n.rules),
             ram: list('RAM patterns', n.ram)
-        });
-        node.engine.onError = (e) => node.error('historian ' + node.dir + ': ' + e.message);
+        };
+        const svc = host.service(RED);
+        node.service = svc;
+        node.engine = connectHistorian({ host: svc.host, port: svc.port, token: svc.token, name: node.name, configure: { dir: node.dir, opts } });
+        node.engine.onError = (e) => node.warn('historian: ' + e.message);
         node.engine.ready.then((m) => {
-            node.log('historian open: ' + node.dir + ' (' + m.tags + ' tags' + (m.recovered ? ', ' + m.recovered + ' points recovered' : '') + ')');
+            node.log('historian connected: ' + m.dir + ' (' + m.tags + ' tags' + (m.recovered ? ', ' + m.recovered + ' points recovered' : '') + ')');
             (m.warnings || []).forEach((w) => node.warn('storage rule ' + w));
         }, () => {});
         node.on('close', function (done) {
-            // the batch, a checkpoint, the worker ends: a redeploy loses nothing
+            // the points written go out; the service keeps the database open (a redeploy closes nothing)
             node.engine.close().then(() => done(), (e) => { node.error('close: ' + e.message); done(); });
         });
     }

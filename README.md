@@ -106,12 +106,37 @@ await db.close();                                          // flushes, checkpoin
 
 | Node | Purpose |
 |---|---|
-| **tsdb-config** | One database: a folder (default `<userDir>/tsdb/<name>`), raw retention, summary retention, WAL flush and checkpoint intervals, [short-term RAM patterns and disk retention](#short-term-ram-and-disk-retention). Opened on deploy, checkpointed and closed on redeploy. |
+| **tsdb-config** | A client of the [historian service](#the-historian-service-node-reds-nodes-are-only-clients). Its folder and options are given to the service by the first one that connects: a folder (default `<userDir>/tsdb/<name>`), raw retention, summary retention, WAL flush and checkpoint intervals, [short-term RAM patterns and disk retention](#short-term-ram-and-disk-retention). A redeploy disconnects it; the database stays open in the service. |
 | **tsdb-store** | Writes points (the message shapes above). Options: tag prefix; *changes only* (a value equal to the previous one is not stored). Otherwise every value is stored as it arrives. If the historian is overloaded or down the message ends with an error; it is never dropped silently. |
 | **tsdb-query** | The node's settings are a query; `msg.query` overrides any field (use it for options the form does not show, such as `value`, `per`, `reset`). The result is `msg.payload`. |
 | **tsdb-admin** | `msg.payload = { op, ... }`: list tags, stats, diagnose, delete, compact, verify. See [Administration](#administration). |
 
-One folder can be opened by one engine only. Two config nodes with the same name, or two Node-RED instances, pointing at the same folder are refused (`ETSDB_LOCKED`).
+## The historian service: Node-RED's nodes are only clients
+
+The database is held by **one process of its own**, the historian service (`lib/service.js`), like the data archive of PI. Node-RED starts it (`lib/host.js`) the first time a
+`tsdb-config` node is created, as a child process; it ends when Node-RED ends. The nodes connect to it over TCP (`lib/remote.js`, the same functions as the engine:
+`write`, `query`, `queryBatch`, `admin`, `tags`, `checkpoint`, `retention`).
+
+- A deploy, a flows file switched, two database nodes: none of it opens or closes the folder. A redeploy closes the client only (its last points go out first).
+- **One historian for the application.** The folder and the options are the service's: `<userDir>/historian-service/historian.json` (`{ dir, opts }`). The first database node
+  that connects fills it in (its folder: existing data stays where it is). A database node with another folder is told that its folder is not used; one with other options
+  (RAM patterns, retention, WAL, checkpoint) restarts the engine with them.
+- **Never down for good.** If the engine's worker stops (an error opening the folder, a crash) the service opens it again (1 s, doubling up to 30 s). If the service process
+  stops, Node-RED starts a new one; the clients connect again by themselves. A write while the service is not reachable is refused and said (the store node's error and status).
+- **One holder per machine.** A second Node-RED with the same port finds the service there and uses it (its own child steps back: the port is taken); when that one ends, it starts its own.
+- **Protocol** (`lib/wire.js`): frames on one TCP connection, `u32 length | u8 kind | body`. Points go as batches of typed arrays (a tag name crosses once per
+  connection, then its number); calls and answers as JSON. TCP, not UDP: a historian must not lose a point without knowing it, and TCP pushes back when the service is busy.
+- **Security:** it listens on 127.0.0.1 by default and needs a token (made once, `<userDir>/historian-service/token`).
+
+| `settings.js` | default | |
+| --- | --- | --- |
+| `tsdbService.port` | `18930` | the TCP port of the service |
+| `tsdbService.host` | `127.0.0.1` | where it listens (and where the nodes connect) |
+| `tsdbService.home` | `<userDir>/historian-service` | its settings file and token |
+| `tsdbService.token` | made once | the token clients must give |
+
+Not built yet: a buffer on disk on the client (points written while the service restarts are kept and sent afterwards), the event engine in the same service, the
+settings in a sidebar tab with Download / Upload as JSON, and patterns with `+ # !`.
 
 ## Writing data
 

@@ -104,6 +104,7 @@
 </script>
 <script type="text/html" data-help-name="tsdb-config">
     <p>A historian database: a folder of compressed time series (Gorilla), with summaries per chunk, hour and day so a chart or a report of any range reads about as many records as the answer has rows.</p>
+    <p><b>Only a client.</b> The database is held by the historian service, a process Node-RED starts once and that ends with Node-RED. This node connects to it: a deploy or another flows file does not open or close the database. There is one historian for the application: the first database node gives the service its folder and options (kept in <code>&lt;userDir&gt;/historian-service/historian.json</code>); a node with another folder is told it is not used, one with other options restarts the engine with them.</p>
     <h3>Properties</h3>
     <dl class="message-properties">
         <dt>Folder <span class="property-type">string</span></dt><dd>Empty: <code>&lt;userDir&gt;/tsdb/&lt;name&gt;</code>. A relative path is from the user directory.</dd>
