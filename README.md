@@ -144,7 +144,10 @@ The database is held by **one process of its own**, the historian service (`lib/
 | `tsdbService.token` | made once | the token clients must give |
 | `tsdbService.bufferMB` | `512` | the most a database node keeps on disk while the service is not reachable |
 
-Not built yet: the event engine in the same service, the
+- **Modules.** The event engine runs in the same service (`@kufayeka/node-red-event-engine/lib/service-module.js`): a client names the module in
+  its hello and the service loads it once (only a `lib/service-module.js` of an `@kufayeka` package).
+
+Not built yet: the
 settings in a sidebar tab with Download / Upload as JSON, and patterns with `+ # !`.
 
 ## Writing data
