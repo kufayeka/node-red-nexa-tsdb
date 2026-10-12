@@ -150,6 +150,54 @@ The database is held by **one process of its own**, the historian service (`lib/
 Not built yet: the
 settings in a sidebar tab with Download / Upload as JSON, and patterns with `+ # !`.
 
+## What is stored: Sparkplug B and the rules
+
+The historian service listens to **Sparkplug B** itself (`lib/listener.js`, a host application that only listens) and stores what its
+**rules** let through (`lib/policy.js`). Nothing is set per tag in the edge or the asset templates: the historian properties of a metric
+(`Historian`, `HistMinInterval` ...) are not read. The settings are the service's file `<userDir>/historian-service/historian.json`:
+
+```json
+{
+  "version": 2,
+  "dir": "C:/node-red/tsdb/historian",
+  "durability": { "writeEveryMs": 1000, "fsync": true, "checkpointMs": 60000 },
+  "retention":  { "rawDays": 30, "indexDays": 365 },
+  "sparkplug":  { "enabled": true, "url": "mqtt://localhost:1883", "username": "", "password": "", "groups": ["Plant1"], "rebirth": true },
+  "rules": [
+    { "match": "Plant1/+/+/debug/#",       "store": "none" },
+    { "match": "Plant1/+/Press1/#",        "store": "disk", "keep": "5y", "raw": "90d", "deadband": 0.5, "minInterval": "1s", "maxInterval": "10m" },
+    { "match": "Plant1/+/+/Vibration/#",   "store": "ram",  "keep": "1h", "max": 100000 },
+    { "match": "Plant1/#",                 "store": "disk", "keep": "1y" }
+  ]
+}
+```
+
+- **A tag** is `group/edge/device/metric` (`Plant1/Edge1/Press1/Energy/kWh`); a node metric has no device level.
+- **The rules are read from the top; the first that matches decides.** A tag no rule matches is not stored. `match` is a pattern of
+  levels: `+` one level, `#` the rest, `!name` any level but that, `*` inside a level. The same patterns work in queries.
+
+| rule | |
+| --- | --- |
+| `store` | `disk` (kept), `ram` (a ring in memory, gone on a restart), `none` (not stored) |
+| `keep`, `raw` | disk: how long the tag is kept / its raw points (empty: for ever / `retention`) |
+| `keep`, `max` | ram: how long, at most how many points |
+| `deadband` | a number is stored when it moved at least this much from the last stored value; empty: every change |
+| `minInterval` | at most one point per this time; the latest change of a faster run is written when the time is over (never lost) |
+| `maxInterval` | the last value is written again when nothing was stored for this long; not for a device after its DEATH |
+
+- **Changes only**: a value equal to the last stored one is not stored.
+- **Aliases**: a DATA metric without a name is read through its BIRTH; an alias no BIRTH named asks the edge for a rebirth (an NCMD
+  `Node Control/Rebirth`, at most once in 30 s an edge; `rebirth: false` turns it off) and that value is not stored. `bdSeq` and
+  `Node Control/*` are not tags.
+- **Time**: the metric's timestamp, else the payload's, else now. A point older than the tag's last stored one is not stored.
+- Values while the engine opens or restarts wait in memory (up to a million). What comes while the service is down is lost, as Sparkplug
+  data is (QoS 0): the edge's own store and forward is what keeps it.
+- **Changing the settings**: `setSettings` (the Historian tab) checks them and says what is wrong and where (`rules[2]: store is "disk", "ram"
+  or "none"`); the folder is not changed there. New rules apply at once; durability, retention and the stored kinds restart the engine (the
+  service and its clients stay). The password is kept in the file and never read back; an upload without one keeps it.
+- **An older file** (`{ dir, opts }` of a database node) is brought up once: its RAM patterns and disk rules become rules (RAM first, as the
+  engine read them), its retention and durability are kept, Sparkplug is off.
+
 ## Writing data
 
 ### What is accepted and what is refused

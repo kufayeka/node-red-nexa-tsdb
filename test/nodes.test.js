@@ -105,13 +105,15 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer().l
             const err = await input(adm, { payload: { op: 'dropAll' } });
             assert.ok(err && /DROP ALL/.test(err.message));
         });
-        await ok('other options (RAM patterns, retention) restart the engine with them, in the same service; the data stays', async () => {
+        await ok('the settings belong to the service: the options of a node no longer change them; a change of the rules (setSettings) restarts the engine in the same service, the data stays', async () => {
             const pid = svc.pid;
             await close(db);
-            db = make('tsdb-config', { id: 'db1', name: 'plant', ram: '[{"pattern":"Vib.*","keep":"10s"}]', rules: '[{"pattern":"Plain","keep":"30d"}]' });
+            db = make('tsdb-config', { id: 'db1', name: 'plant', ram: '[{"pattern":"Vib.*","keep":"10s"}]' });
             await db.engine.ready;
-            assert.ok(await until(async () => JSON.parse(fs.readFileSync(path.join(userDir, 'historian-service', 'historian.json'), 'utf8')).opts.ram.length === 1));
-            assert.ok(db.engine.write('Vib.X', Date.now(), 1) && db.engine.write('Plain', Date.now(), 1));
+            assert.deepStrictEqual((await db.engine.getSettings()).settings.rules, [], 'the options of a node are used once, by the first one only');
+            const r = await db.engine.setSettings(Object.assign((await db.engine.getSettings()).settings, { rules: [{ match: 'Vib.*', store: 'ram', keep: '10s' }, { match: 'Plain', store: 'disk', keep: '30d' }] }));
+            assert.deepStrictEqual(r, { ok: true, changed: ['engine', 'rules'] });
+            assert.ok(await until(async () => db.engine.write('Vib.X', Date.now(), 1) && db.engine.write('Plain', Date.now(), 1)));
             assert.ok(await until(async () => (await db.engine.tags()).some((t) => t.name === 'Plain')));
             const st = Object.fromEntries((await db.engine.tags()).map((t) => [t.name, t.store]));
             assert.deepStrictEqual([st['Vib.X'], st.Plain, st['L1.Speed']], ['memory', 'disk', 'disk']);
