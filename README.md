@@ -106,8 +106,8 @@ await db.close();                                          // flushes, checkpoin
 
 | Node | Purpose |
 |---|---|
-| **tsdb-config** | A client of the [historian service](#the-historian-service-node-reds-nodes-are-only-clients). Its folder and options are given to the service by the first one that connects: a folder (default `<userDir>/tsdb/<name>`), raw retention, summary retention, WAL flush and checkpoint intervals, [short-term RAM patterns and disk retention](#short-term-ram-and-disk-retention). A redeploy disconnects it; the database stays open in the service. |
-| **tsdb-store** | Writes points (the message shapes above). Options: tag prefix; *changes only* (a value equal to the previous one is not stored). Otherwise every value is stored as it arrives. If the historian is overloaded or down the message ends with an error; it is never dropped silently. |
+| **tsdb-config** | A client of the [historian service](#the-historian-service-node-reds-nodes-are-only-clients): only a name and the folder used once, when the historian has none yet. Everything else is in the Historian tab. A redeploy disconnects it; the historian stays |
+| **tsdb-store** (old) | The historian stores Sparkplug by its rules; this node is for values that are not in Sparkplug. Writes points (the message shapes above). Options: tag prefix; *changes only* (a value equal to the previous one is not stored). Otherwise every value is stored as it arrives. If the historian is overloaded or down the message ends with an error; it is never dropped silently. |
 | **tsdb-query** | The node's settings are a query; `msg.query` overrides any field (use it for options the form does not show, such as `value`, `per`, `reset`). The result is `msg.payload`. |
 | **tsdb-admin** | `msg.payload = { op, ... }`: list tags, stats, diagnose, delete, compact, verify. See [Administration](#administration). |
 
@@ -192,6 +192,11 @@ The historian service listens to **Sparkplug B** itself (`lib/listener.js`, a ho
 - **Time**: the metric's timestamp, else the payload's, else now. A point older than the tag's last stored one is not stored.
 - Values while the engine opens or restarts wait in memory (up to a million). What comes while the service is down is lost, as Sparkplug
   data is (QoS 0): the edge's own store and forward is what keeps it.
+- **The Historian tab** (the editor's sidebar): the status (the service, the engine, the broker, what was stored and dropped) and the
+  settings as JSON: **Check** (what is wrong and where, what would change), **Apply**, **Reload**, **Download** (a file, without the password),
+  **Upload** (a file is shown and checked; Apply uses it). With no historian yet, Apply creates it in `<userDir>/tsdb/historian`. Admin
+  routes behind it: `GET tsdb/status`, `GET / POST tsdb/settings`, `GET tsdb/settings/download` (permissions `tsdb.read` / `tsdb.write`).
+- A password without a username is refused (MQTT has none: the broker would never answer, with no error).
 - **Changing the settings**: `setSettings` (the Historian tab) checks them and says what is wrong and where (`rules[2]: store is "disk", "ram"
   or "none"`); the folder is not changed there. New rules apply at once; durability, retention and the stored kinds restart the engine (the
   service and its clients stay). The password is kept in the file and never read back; an upload without one keeps it.

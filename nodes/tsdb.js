@@ -166,4 +166,39 @@ module.exports = function (RED) {
         });
     }
     RED.nodes.registerType('tsdb-admin', TsdbAdmin);
+
+    // ---- the Historian tab of the editor (nodes/tsdb.html): the service's status and its settings ----------------------------------
+    //   GET  tsdb/status                 the service, the engine, Sparkplug, what was written / dropped
+    //   GET  tsdb/settings               { settings (no password), file }
+    //   POST tsdb/settings               { settings, dryRun } -> { ok, changed } | { ok: false, errors: [{ at, message }] }
+    //   GET  tsdb/settings/download      the settings as a file (no password)
+    let adminClient = null;
+    const admin = () => {
+        if (!adminClient) {
+            const svc = host.service(RED);
+            adminClient = connectHistorian({ host: svc.host, port: svc.port, token: svc.token, name: 'editor', callTimeoutMs: 15000 });
+        }
+        return adminClient;
+    };
+    const perm = (p) => (RED.auth && RED.auth.needsPermission ? RED.auth.needsPermission(p) : (req, res, next) => next());
+    const answer = (res, p) => p.then((r) => res.json(r), (e) => res.status(503).json({ error: e.message }));
+    // the folder when the tab creates the historian (no database node yet)
+    const defaultDir = () => path.join((RED.settings && RED.settings.userDir) || process.cwd(), 'tsdb', 'historian');
+    if (RED.httpAdmin) {
+        RED.httpAdmin.get('/tsdb/status', perm('tsdb.read'), (req, res) => {
+            const svc = host.service(RED);
+            answer(res, admin().status().then((s) => Object.assign({ service: { host: svc.host, port: svc.port, owned: svc.owned } }, s)));
+        });
+        RED.httpAdmin.get('/tsdb/settings', perm('tsdb.read'), (req, res) => answer(res, admin().getSettings()));
+        RED.httpAdmin.post('/tsdb/settings', perm('tsdb.write'), (req, res) => {
+            const b = req.body || {};
+            answer(res, admin().setSettings(b.settings, { dryRun: !!b.dryRun, dir: defaultDir() }));
+        });
+        RED.httpAdmin.get('/tsdb/settings/download', perm('tsdb.read'), (req, res) => {
+            admin().getSettings().then((r) => {
+                res.set('Content-Disposition', 'attachment; filename="historian-settings.json"');
+                res.type('application/json').send(JSON.stringify(r.settings, null, 2));
+            }, (e) => res.status(503).json({ error: e.message }));
+        });
+    }
 };

@@ -1,118 +1,25 @@
-<!-- ===== tsdb-config: a historian database (a folder) ===== -->
+<!-- ===== tsdb-config: a client of the historian service (its settings are in the Historian tab) ===== -->
 <script type="text/javascript">
     RED.nodes.registerType('tsdb-config', {
         category: 'config',
         defaults: {
             name: { value: 'historian', required: true },
-            dir: { value: '' },
-            rawDays: { value: 30, validate: RED.validators.number() },
-            indexDays: { value: 365, validate: RED.validators.number() },
-            walFlushMs: { value: 1000, validate: RED.validators.number() },
-            checkpointMs: { value: 60000, validate: RED.validators.number() },
-            rules: { value: '[]' },
-            ram: { value: '[]' }
+            dir: { value: '' }
         },
-        label: function () { return this.name || 'historian'; },
-        oneditprepare: function () {
-            var rules = [], ram = [];
-            try { rules = JSON.parse(this.rules || '[]'); } catch (e) { rules = []; }
-            try { ram = JSON.parse(this.ram || '[]'); } catch (e) { ram = []; }
-            // a flow of an older version keeps a RAM pattern in the disk list with store: "memory": it is shown in the RAM list now
-            var older = rules.filter(function (r) { return r.store === 'memory' || r.store === 'ram'; });
-            rules = rules.filter(function (r) { return !(r.store === 'memory' || r.store === 'ram'); });
-            ram = ram.concat(older);
-            var UNIT = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000, w: 604800000, mo: 2592000000, y: 31536000000 };
-            function ms(x) { var m = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d|w|mo|y)\s*$/.exec(String(x || '')); return m ? Number(m[1]) * UNIT[m[2]] : NaN; }
-            function box(sel, isRam) {
-                var host = $(sel);
-                function addRow(r) {
-                    r = r || {};
-                    var row = $('<div class="tsdb-rule">').css({ border: '1px solid var(--red-ui-form-input-border-color, #ccc)', 'border-radius': '4px', padding: '6px 8px', 'margin-bottom': '6px' }).appendTo(host);
-                    var line = $('<div>').css({ display: 'flex', gap: '6px', 'align-items': 'center', 'flex-wrap': 'wrap' }).appendTo(row);
-                    var pat = $('<input type="text" class="tsdb-pattern" placeholder="Tag pattern, e.g. Vib.*">').css({ width: '190px' }).val(r.pattern || '').appendTo(line);
-                    $('<span>').text('keep').appendTo(line);
-                    var keep = $('<input type="text" class="tsdb-keep">').css({ width: '70px' }).attr('placeholder', isRam ? '10s' : 'for ever').val(r.keep || '').appendTo(line);
-                    var raw, max;
-                    if (isRam) {
-                        $('<span>').text('max points').appendTo(line);
-                        max = $('<input type="number" class="tsdb-max" placeholder="1000000">').css({ width: '95px' }).val(r.max || '').appendTo(line);
-                    } else {
-                        $('<span>').text('raw').appendTo(line);
-                        raw = $('<input type="text" class="tsdb-raw" placeholder="30d">').css({ width: '60px' }).val(r.raw || '').appendTo(line);
-                    }
-                    $('<button type="button" class="red-ui-button red-ui-button-small"><i class="fa fa-trash-o"></i></button>').css({ 'margin-left': 'auto' }).on('click', function () { row.remove(); }).appendTo(line);
-                    var note = $('<div class="tsdb-note">').css({ 'font-size': '12px', 'margin-top': '4px' }).appendTo(row);
-                    function show() {
-                        var k = ms(keep.val()), lines = [];
-                        if (isRam) {
-                            if (k > 3600000) lines.push('<span style="color:#b45309"><i class="fa fa-exclamation-triangle"></i> A long keep in RAM uses memory: about 16 bytes a point (1 tag at 100 ms for 24 h is about 14 MB; 1 000 such tags 14 GB). For history leave the tag on Disk.</span>');
-                        } else if (k < 3600000 || ms(raw.val()) < 3600000) {
-                            lines.push('<span style="color:#dc2626"><i class="fa fa-times-circle"></i> Disk keeps at least 1 hour (1h is used). For seconds or minutes use a RAM pattern.</span>');
-                        }
-                        if (keep.val() && isNaN(k)) lines.push('<span style="color:#dc2626">Not a duration: use 500ms, 10s, 5m, 2h, 7d, 1y</span>');
-                        note.html(lines.join('<br>'));
-                    }
-                    keep.on('input change', show); if (raw) raw.on('input change', show);
-                    show();
-                }
-                return addRow;
-            }
-            var addRam = box('#tsdb-ram', true), addDisk = box('#tsdb-rules', false);
-            ram.forEach(addRam);
-            rules.forEach(addDisk);
-            $('#tsdb-ram-add').on('click', function () { addRam({ pattern: '', keep: '10s' }); });
-            $('#tsdb-rule-add').on('click', function () { addDisk({ pattern: '', keep: '' }); });
-        },
-        oneditsave: function () {
-            function read(sel, isRam) {
-                var list = [];
-                $(sel + ' .tsdb-rule').each(function () {
-                    var row = $(this), r = { pattern: row.find('.tsdb-pattern').val().trim() };
-                    if (!r.pattern) return;
-                    var keep = row.find('.tsdb-keep').val().trim(), raw = row.find('.tsdb-raw').val(), max = row.find('.tsdb-max').val();
-                    if (keep) r.keep = keep;
-                    if (!isRam && raw && raw.trim()) r.raw = raw.trim();
-                    if (isRam && max) r.max = Number(max);
-                    list.push(r);
-                });
-                return list;
-            }
-            $('#node-config-input-rules').val(JSON.stringify(read('#tsdb-rules', false)));
-            $('#node-config-input-ram').val(JSON.stringify(read('#tsdb-ram', true)));
-        }
+        label: function () { return this.name || 'historian'; }
     });
 </script>
 <script type="text/html" data-template-name="tsdb-config">
     <div class="form-row"><label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-config-input-name"></div>
     <div class="form-row"><label for="node-config-input-dir"><i class="fa fa-folder-o"></i> Folder</label><input type="text" id="node-config-input-dir" placeholder="empty: <userDir>/tsdb/<name>"></div>
-    <div class="form-row"><label for="node-config-input-rawDays"><i class="fa fa-clock-o"></i> Raw kept</label><input type="number" id="node-config-input-rawDays" style="width:90px"> days</div>
-    <div class="form-row"><label for="node-config-input-indexDays"><i class="fa fa-clock-o"></i> Summaries</label><input type="number" id="node-config-input-indexDays" style="width:90px"> days <span style="opacity:.7">(per chunk; hour and day summaries are kept)</span></div>
-    <div class="form-row"><label for="node-config-input-walFlushMs"><i class="fa fa-shield"></i> WAL sync</label><input type="number" id="node-config-input-walFlushMs" style="width:90px"> ms <span style="opacity:.7">(the most a power cut loses)</span></div>
-    <div class="form-row"><label for="node-config-input-checkpointMs"><i class="fa fa-floppy-o"></i> Checkpoint</label><input type="number" id="node-config-input-checkpointMs" style="width:90px"> ms</div>
-    <div class="form-row" style="margin-bottom:4px"><label><i class="fa fa-bolt"></i> Short-term (RAM)</label>
-        <span style="opacity:.75">tags that match are read and written in RAM only (<code>*</code> = any text); every other tag is on Disk</span></div>
-    <input type="hidden" id="node-config-input-ram">
-    <div id="tsdb-ram" style="margin-left:0"></div>
-    <div class="form-row"><button type="button" id="tsdb-ram-add" class="red-ui-button red-ui-button-small"><i class="fa fa-plus"></i> RAM pattern</button>
-        <span style="opacity:.75;margin-left:8px">Kept only while Node-RED runs; never written to disk. Their disk data, if any, is not touched.</span></div>
-    <div class="form-row" style="margin-bottom:4px"><label><i class="fa fa-hdd-o"></i> Disk retention</label>
-        <span style="opacity:.75">how long the disk data of a tag pattern is kept; the first match wins, no match = the settings above</span></div>
-    <input type="hidden" id="node-config-input-rules">
-    <div id="tsdb-rules" style="margin-left:0"></div>
-    <div class="form-row"><button type="button" id="tsdb-rule-add" class="red-ui-button red-ui-button-small"><i class="fa fa-plus"></i> retention</button>
-        <span style="opacity:.75;margin-left:8px">keep 1 h or more (empty = for ever); raw = how long the raw points stay (summaries outlive them).</span></div>
+    <div class="form-tips">This node only connects to the historian service. What is stored (the Sparkplug broker, the rules), how long and how safely is set in the <b>Historian</b> tab of the sidebar. The folder is used once: when the historian has no folder yet.</div>
 </script>
 <script type="text/html" data-help-name="tsdb-config">
-    <p>A historian database: a folder of compressed time series (Gorilla), with summaries per chunk, hour and day so a chart or a report of any range reads about as many records as the answer has rows.</p>
-    <p><b>Only a client.</b> The database is held by the historian service, a process Node-RED starts once and that ends with Node-RED. This node connects to it: a deploy or another flows file does not open or close the database. There is one historian for the application: the first database node gives the service its folder and options (kept in <code>&lt;userDir&gt;/historian-service/historian.json</code>); a node with another folder is told it is not used, one with other options restarts the engine with them.</p>
+    <p><b>Only a client</b> of the historian. The historian is a service Node-RED starts once (it ends with Node-RED): it holds the data, listens to Sparkplug B and stores what its rules let through. A deploy or another flows file does not open or close it. The query and admin nodes use this node to reach it.</p>
+    <p>Its settings (the Sparkplug broker, the rules of what is stored, retention, durability) are in the <b>Historian</b> tab of the sidebar, as JSON: check, apply, download, upload.</p>
     <h3>Properties</h3>
     <dl class="message-properties">
-        <dt>Folder <span class="property-type">string</span></dt><dd>Empty: <code>&lt;userDir&gt;/tsdb/&lt;name&gt;</code>. A relative path is from the user directory.</dd>
-        <dt>Raw kept <span class="property-type">days</span></dt><dd>Raw chunks older than this are deleted; their summaries still draw charts and give aggregates.</dd>
-        <dt>WAL sync <span class="property-type">ms</span></dt><dd>Points are written to the write-ahead log and fsynced this often.</dd>
-        <dt>Short-term (RAM)</dt><dd>Tag patterns (<code>*</code> = any text, the first match wins) whose tags are read and written in RAM instead of on disk: a ring of the last <code>keep</code> (down to seconds, <code>10s</code>), at most <code>max</code> points; never written to disk, <b>lost on a restart or a redeploy of the database node</b>. A long keep uses memory (about 16 bytes a point): the editor warns.
-            Every tag no pattern matches is on <b>Disk</b>. Changing the patterns is a redeploy, so a tag that moves from Disk to RAM starts with an <b>empty</b> RAM and its disk data stays untouched (a query answers from RAM only while the tag is a RAM tag); moved back to Disk, writes go on appending to the same disk data (until the retention below or a drop removes it).</dd>
-        <dt>Disk retention</dt><dd>Per tag pattern, the first match wins: <code>keep</code> how long a tag's disk data is kept (1 h or more; empty = for ever; a query never returns older), <code>raw</code> how long its raw points are (summaries outlive them). It follows the patterns at every start, also for a tag that is in RAM at the moment.</dd>
+        <dt>Folder <span class="property-type">string</span></dt><dd>Used once: when the historian has no folder yet, the first database node gives it. Empty: <code>&lt;userDir&gt;/tsdb/&lt;name&gt;</code>. A node with another folder is told it is not used (one historian for the application).</dd>
     </dl>
 </script>
 
@@ -130,8 +37,8 @@
         inputs: 1,
         outputs: 0,
         icon: 'db.svg',
-        label: function () { return this.name || 'historian store'; },
-        paletteLabel: 'tsdb store'
+        label: function () { return this.name || 'historian store (old)'; },
+        paletteLabel: 'tsdb store (old)'
     });
 </script>
 <script type="text/html" data-template-name="tsdb-store">
@@ -141,6 +48,7 @@
     <div class="form-row"><label for="node-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-input-name"></div>
 </script>
 <script type="text/html" data-help-name="tsdb-store">
+    <p><b>Old.</b> The historian stores Sparkplug B by itself, with the rules of the Historian tab. Use this node only for values that are not in Sparkplug; a flow that has it keeps working.</p>
     <p>Stores points in the historian.</p>
     <h3>Inputs</h3>
     <dl class="message-properties">
@@ -276,4 +184,101 @@
     <dl class="message-properties"><dt>payload <span class="property-type">object</span></dt><dd>What was done: <code>{ op, tags, points, chunksRewritten, summariesDropped }</code>, the list, or the stats.</dd></dl>
     <h3>Details</h3>
     <p>A delete is crash safe: its files are written aside, committed with one line in <code>ops.log</code>, then swapped in; a start after a power cut finishes it. A range whose raw points are past retention loses its summaries whole (reported as <code>summariesDropped</code>).</p>
+</script>
+
+<!-- ===== the Historian tab: the service's status and its settings (JSON: check, apply, download, upload) ===== -->
+<script type="text/javascript">
+(function () {
+    if (window.__tsdbHistorianTab || !RED.sidebar || !RED.sidebar.addTab) return;
+    window.__tsdbHistorianTab = true;
+    var EXAMPLE = {
+        version: 2,
+        durability: { writeEveryMs: 1000, fsync: true, checkpointMs: 60000 },
+        retention: { rawDays: 30, indexDays: 365 },
+        sparkplug: { enabled: false, url: 'mqtt://localhost:1883', username: '', password: '', groups: ['+'], rebirth: true },
+        rules: [{ match: 'Plant1/+/+/#', store: 'disk', keep: '1y' }]
+    };
+    var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+    var $c = $('<div class="tsdb-tab">').css({ height: '100%', display: 'flex', 'flex-direction': 'column', gap: '6px', padding: '8px', 'box-sizing': 'border-box', overflow: 'auto' });
+    var $status = $('<div class="tsdb-status">').css({ 'font-size': '12px', 'line-height': '1.5' }).appendTo($c);
+    var $dir = $('<div class="tsdb-dir">').css({ 'font-size': '12px', opacity: 0.8 }).appendTo($c);
+    var $bar = $('<div>').css({ display: 'flex', gap: '4px', 'flex-wrap': 'wrap' }).appendTo($c);
+    var button = function (cls, icon, text, title) { return $('<button type="button" class="red-ui-button red-ui-button-small ' + cls + '">').attr('title', title).html('<i class="fa ' + icon + '"></i> ' + text).appendTo($bar); };
+    var $check = button('tsdb-check', 'fa-check', 'Check', 'Check the settings: what is wrong, what would change');
+    var $apply = button('tsdb-apply', 'fa-play', 'Apply', 'Use these settings now');
+    var $reload = button('tsdb-reload', 'fa-refresh', 'Reload', 'The settings the historian has now (what you typed is dropped)');
+    var $down = button('tsdb-download', 'fa-download', 'Download', 'The settings as a file (without the password)');
+    var $up = button('tsdb-upload', 'fa-upload', 'Upload', 'Settings from a file: shown here and checked; Apply uses them');
+    var $file = $('<input type="file" accept=".json,application/json">').hide().appendTo($c);
+    var $text = $('<textarea class="tsdb-settings" spellcheck="false">').css({ flex: '1 1 auto', 'min-height': '280px', width: '100%', 'box-sizing': 'border-box', 'font-family': 'monospace', 'font-size': '12px', 'white-space': 'pre', resize: 'vertical' }).appendTo($c);
+    var $msg = $('<div class="tsdb-msg">').css({ 'font-size': '12px', 'line-height': '1.5' }).appendTo($c);
+    $('<div>').css({ 'font-size': '11px', opacity: 0.75, 'line-height': '1.5' }).html(
+        'A tag is <code>group/edge/device/metric</code>. The rules are read from the top: the first that matches decides; a tag no rule matches is not stored. ' +
+        '<code>match</code>: <code>+</code> one level, <code>#</code> the rest, <code>!name</code> all but that level. ' +
+        '<code>store</code>: disk / ram / none; <code>keep</code>, <code>raw</code> (disk), <code>keep</code>, <code>max</code> (ram); <code>deadband</code>, <code>minInterval</code>, <code>maxInterval</code>. ' +
+        'Only changes are stored. An empty password keeps the one the historian has.').appendTo($c);
+
+    var dirty = false, timer = null, hasSettings = false;
+    $text.on('input', function () { dirty = true; });
+    var say = function (html, kind) { $msg.html(html).css('color', kind === 'error' ? '#c0392b' : kind === 'ok' ? '#2e7d32' : ''); };
+
+    function parse() {
+        try { var v = JSON.parse($text.val()); delete v.dir; return v; } catch (e) {
+            var m = /position (\d+)/.exec(e.message), line = m ? $text.val().slice(0, Number(m[1])).split('\n').length : 0;
+            say('<i class="fa fa-times-circle"></i> Not JSON' + (line ? ', line ' + line : '') + ': ' + esc(e.message), 'error');
+            return null;
+        }
+    }
+    var WHAT = { engine: 'the engine restarts with them (a few seconds; the values meanwhile wait in memory)', sparkplug: 'the broker connection starts again', rules: 'the new rules apply at once' };
+    function show(r, applied) {
+        if (r.error) { say('<i class="fa fa-times-circle"></i> ' + esc(r.error), 'error'); return; }
+        if (!r.ok) { say('<b>Not used</b> - ' + r.errors.length + ' to fix:<br>' + r.errors.map(function (e) { return '<code>' + esc(e.at || '(top)') + '</code> ' + esc(e.message); }).join('<br>'), 'error'); return; }
+        var what = (r.changed || []).map(function (k) { return WHAT[k] || k; });
+        say((applied ? '<i class="fa fa-check"></i> Applied. ' : '<i class="fa fa-check"></i> Good. ') + (what.length ? (applied ? '' : 'Apply: ') + what.join('; ') + '.' : 'Nothing is different from what the historian has.'), 'ok');
+    }
+    function post(dryRun) {
+        var v = parse();
+        if (!v) return $.Deferred().reject().promise();
+        return $.ajax({ url: 'tsdb/settings', method: 'POST', contentType: 'application/json', data: JSON.stringify({ settings: v, dryRun: dryRun }) })
+            .then(function (r) { show(r, !dryRun); if (!dryRun && r.ok) { dirty = false; load(true); } return r; }, function (x) { show({ error: (x.responseJSON && x.responseJSON.error) || x.statusText }); });
+    }
+    function load(force) {
+        if (dirty && !force) return;
+        $.getJSON('tsdb/settings').then(function (r) {
+            hasSettings = !!r.settings;
+            var s = r.settings ? $.extend(true, {}, r.settings) : $.extend(true, {}, EXAMPLE);
+            $dir.html(r.settings ? '<i class="fa fa-folder-o"></i> ' + esc(r.settings.dir) + ' &nbsp; <span style="opacity:.7">' + esc(r.file || '') + '</span>' : '<i class="fa fa-info-circle"></i> No historian yet: Apply creates it in <code>&lt;userDir&gt;/tsdb/historian</code> (or add a database node).');
+            delete s.dir;
+            $text.val(JSON.stringify(s, null, 2));
+            dirty = false;
+        }, function (x) { say('<i class="fa fa-times-circle"></i> ' + esc((x.responseJSON && x.responseJSON.error) || 'the historian service is not reachable'), 'error'); });
+    }
+    function refresh() {
+        $.getJSON('tsdb/status').then(function (s) {
+            var e = s.engine || {}, sp = s.sparkplug || {}, ing = s.ingest || {};
+            var dot = function (ok) { return '<i class="fa fa-circle" style="color:' + (ok ? '#2e7d32' : '#c0392b') + '"></i> '; };
+            $status.html(
+                dot(true) + '<b>Service</b> pid ' + s.pid + ', ' + s.clients + ' client(s), ' + esc(s.service.host + ':' + s.service.port) + '<br>' +
+                dot(e.open) + '<b>Engine</b> ' + (e.open ? (e.points || 0).toLocaleString() + ' points stored' : 'not open' + (e.down ? ': ' + esc(e.down) : '')) + '<br>' +
+                (sp.enabled ? dot(sp.connected) + '<b>Sparkplug</b> ' + esc(sp.url) + ' ' + (sp.connected ? 'connected' : 'not connected' + (sp.lastError ? ': ' + esc(sp.lastError) : '')) + ', ' + (sp.values || 0).toLocaleString() + ' values read' + (sp.unknownAlias ? ', ' + sp.unknownAlias + ' unknown aliases (' + sp.rebirths + ' rebirths asked)' : '') : '<i class="fa fa-circle-o"></i> <b>Sparkplug</b> off') + '<br>' +
+                '<b>Stored from Sparkplug</b> ' + (ing.written || 0).toLocaleString() + ' points, ' + (ing.tags || 0) + ' tags seen' + (ing.dropped ? ', <span style="color:#c0392b">' + ing.dropped + ' dropped</span>' : '') + (ing.queued ? ', ' + ing.queued + ' waiting' : ''));
+        }, function () { $status.html('<i class="fa fa-circle" style="color:#c0392b"></i> The historian service is not reachable.'); });
+    }
+    $check.on('click', function () { post(true); });
+    $apply.on('click', function () { post(false); });
+    $reload.on('click', function () { load(true); say(''); });
+    $down.on('click', function () { var a = document.createElement('a'); a.href = 'tsdb/settings/download'; a.download = 'historian-settings.json'; document.body.appendChild(a); a.click(); a.remove(); });
+    $up.on('click', function () { $file.val(''); $file.trigger('click'); });
+    $file.on('change', function () {
+        var f = this.files && this.files[0];
+        if (!f) return;
+        f.text().then(function (t) { $text.val(t); dirty = true; say('Loaded ' + esc(f.name) + ': checking...'); post(true); });
+    });
+
+    RED.sidebar.addTab({
+        id: 'tsdb-historian', label: 'Historian', name: 'Historian', iconClass: 'fa fa-database', content: $c, enableOnEdit: true,
+        onchange: function () { load(false); refresh(); if (!timer) timer = setInterval(function () { if ($c.is(':visible')) refresh(); }, 2000); }
+    });
+    window.__tsdbHistorian = { load: load, refresh: refresh, check: function () { return post(true); }, apply: function () { return post(false); } };
+})();
 </script>

@@ -51,10 +51,10 @@ for (const pkg of ['node-red-asset-engine', 'node-red-nexa-dashboard']) {
         });
 
         await ok('a wrong change is refused and says where; nothing changes', async () => {
-            const r = await db.setSettings({ sparkplug: { enabled: 'yes', url: 'localhost' }, rules: [{ match: 'a/#/b' }, { match: 'x', store: 'tape' }], extra: 1, dir: '/elsewhere' });
+            const r = await db.setSettings({ sparkplug: { enabled: 'yes', url: 'localhost', password: 'p' }, rules: [{ match: 'a/#/b' }, { match: 'x', store: 'tape' }], extra: 1, dir: '/elsewhere' });
             assert.strictEqual(r.ok, false);
             const at = r.errors.map((e) => e.at);
-            ['extra', 'sparkplug.enabled', 'sparkplug.url', 'rules[0]', 'rules[1]', 'dir'].forEach((a) => assert.ok(at.indexOf(a) !== -1, a + ' in ' + JSON.stringify(r.errors)));
+            ['extra', 'sparkplug.enabled', 'sparkplug.url', 'sparkplug.password', 'rules[0]', 'rules[1]', 'dir'].forEach((a) => assert.ok(at.indexOf(a) !== -1, a + ' in ' + JSON.stringify(r.errors)));
             assert.strictEqual((await db.getSettings()).settings.sparkplug.enabled, false);
         });
 
