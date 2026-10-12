@@ -117,26 +117,5 @@ const HOUR = 3600000;
         e.close();
     });
 
-    // the store node: a point the historian refuses (overload) is an error on the message, and with "changes only" it is tried again
-    {
-        const types = {}, nodes = {};
-        const RED = { settings: { userDir: tmp(), tsdbService: { port: await new Promise((resolve) => { const s = require('net').createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }) } }, nodes: { registerType: (n, f) => { types[n] = f; }, createNode: (node, n) => { node._h = {}; node.on = (ev, f) => { node._h[ev] = f; }; node.status = () => {}; node.error = () => {}; node.log = () => {}; node.warn = () => {}; nodes[n.id] = node; }, getNode: (id) => nodes[id] } };
-        require('../nodes/tsdb')(RED);
-        const cfg = {}; types['tsdb-config'].call(cfg, { id: 'c', name: 'r' }); await cfg.engine.ready;
-        const store = {}; types['tsdb-store'].call(store, { id: 's', db: 'c', changesOnly: true });
-        const input = (msg) => new Promise((res) => store._h.input(msg, () => {}, (err) => res(err)));
-        await ok('store node: an overload is an error on the message, and the value is stored when the historian takes it again', async () => {
-            const keep = cfg.engine.o.maxInFlight; cfg.engine.o.maxInFlight = 0;
-            const err = await input({ topic: 'Speed', payload: 120, timestamp: Date.now() - 5000 });
-            assert.ok(err && /not stored.*overload/.test(err.message), String(err));
-            cfg.engine.o.maxInFlight = keep;
-            assert.strictEqual(await input({ topic: 'Speed', payload: 120, timestamp: Date.now() - 4000 }), undefined);
-            const r = await cfg.engine.query({ tags: 'Speed', from: '-1m', mode: 'raw' });
-            assert.deepStrictEqual(r.Speed.v, [120], 'the same value, refused once, is not lost for "changes only"');
-        });
-        store._h.close();
-        await new Promise((res) => cfg._h.close(res));
-        await cfg.service.stop();
-    }
     console.log('\n' + passed + ' passed\nALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1,14 +1,14 @@
 'use strict';
-// The nodes on a stand-in RED, with the REAL historian service (a child process on a free port): the config node is only a client.
-// It starts the service once; store takes the three message shapes; query answers msg.query merged over its own settings; a redeploy
-// closes the client, not the database (the service keeps running, the same process); two database nodes do not fight over the folder
-// (the old LOCK crash); other options restart the engine with them; a crash of the service is followed by a new one, and the clients
-// connect again by themselves with every point still there.
+// The nodes on a stand-in RED with the REAL historian service (a child process on a free port). There is no database node: loading the
+// nodes starts the service (a new historian in <userDir>/tsdb/historian); tsdb-query and tsdb-admin ask it through the one client of the
+// process. Points are written by a client here (in use they come from Sparkplug). A crash of the service is followed by a new one and the
+// nodes answer again, with every point there.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
 const path = require('path');
+const host = require('../lib/host');
 
 let passed = 0;
 async function ok(label, fn) { await fn(); passed++; console.log('✔ ' + label); }
@@ -25,10 +25,9 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer().l
         nodes: {
             registerType: (name, fn) => { types[name] = fn; },
             createNode: (node, n) => {
-                node.id = n.id; node._h = {}; node.sent = []; node.errors = []; node.warnings = []; node.lastStatus = null;
+                node.id = n.id; node._h = {}; node.lastStatus = null;
                 node.on = (ev, f) => { node._h[ev] = f; };
                 node.status = (s) => { node.lastStatus = s; };
-                node.error = (e) => node.errors.push(e); node.warn = (w) => node.warnings.push(w); node.log = () => {};
                 nodes[n.id] = node;
             },
             getNode: (id) => nodes[id]
@@ -36,106 +35,59 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer().l
     };
     require('../nodes/tsdb')(RED);
     const make = (type, n) => { const o = {}; types[type].call(o, Object.assign({ id: type + Math.random() }, n)); return o; };
-    const input = (node, msg) => new Promise((res) => node._h.input(msg, (m) => node.sent.push(m), (err) => res(err)));
-    const close = (node) => new Promise((res) => (node._h.close.length ? node._h.close(res) : (node._h.close(), res())));
+    const input = (node, msg) => new Promise((res) => { const sent = []; node._h.input(msg, (m) => sent.push(m), (err) => res({ err, sent })); });
     const until = async (fn, ms) => { const t = Date.now() + (ms || 15000); for (;;) { try { if (await fn()) return true; } catch (e) { /* not yet */ } if (Date.now() > t) return false; await wait(100); } };
     const T = Date.now() - 3600000;
-    let db, svc;
+    const svc = host.service(RED), db = host.client(RED);
     try {
-        db = make('tsdb-config', { id: 'db1', name: 'plant' });
-        svc = db.service;
-        await ok('the config node starts the historian service (a child process) and connects to it; the service keeps its settings in historian.json', async () => {
-            const info = await db.engine.ready;
+        await ok('no database node: loading the nodes starts the service, a new historian in <userDir>/tsdb/historian', async () => {
+            const info = await db.ready;
             assert.ok(svc.pid && svc.pid !== process.pid, 'a process of its own');
-            assert.strictEqual(info.dir, path.join(userDir, 'tsdb', 'plant'));
+            assert.strictEqual(info.dir, path.join(userDir, 'tsdb', 'historian'));
             const s = JSON.parse(fs.readFileSync(path.join(userDir, 'historian-service', 'historian.json'), 'utf8'));
-            assert.strictEqual(s.dir, path.join(userDir, 'tsdb', 'plant'), 'the folder of the first database node');
-            assert.ok(fs.readFileSync(path.join(userDir, 'historian-service', 'token'), 'utf8').length >= 32, 'a token made once');
+            assert.deepStrictEqual([s.version, s.dir, s.sparkplug.enabled, s.rules], [2, path.join(userDir, 'tsdb', 'historian'), false, []]);
+            assert.deepStrictEqual(Object.keys(types).sort(), ['tsdb-admin', 'tsdb-query'], 'only query and admin');
         });
-        const store = make('tsdb-store', { db: 'db1', prefix: 'L1.', changesOnly: true });
-        await ok('store: topic + payload, an array of points, an object of tags; changes only; a nested object skipped', async () => {
-            assert.strictEqual(await input(store, { topic: 'Speed', payload: 120, timestamp: T }), undefined);
-            await input(store, { topic: 'Speed', payload: 120, timestamp: T + 1000 });          // the same value: not stored
-            await input(store, { payload: [{ tag: 'Speed', ts: T + 2000, value: 125 }, { tag: 'Mode', ts: T + 2000, value: 'Auto' }] });
-            await input(store, { payload: { Running: true, Info: { a: 1 } }, timestamp: T + 3000 });
-            const err = await input(store, { payload: 5 });
-            assert.ok(err && /topic/.test(err.message), 'no tag: an error');
-            const tags = (await db.engine.tags()).map((t) => t.name).sort();
-            assert.deepStrictEqual(tags, ['L1.Mode', 'L1.Running', 'L1.Speed']);
-        });
-        const query = make('tsdb-query', { db: 'db1', tags: 'L1.Speed', from: '-2h', mode: 'raw' });
-        await ok('query: its own settings, msg.query over them, rows; a batch; an error is the service\'s message', async () => {
-            await input(query, {});
-            assert.deepStrictEqual(query.sent[0].payload['L1.Speed'].v, [120, 125]);
-            await input(query, { query: { tags: ['L1.*'], mode: 'last', format: 'rows' } });
-            const rows = query.sent[1].payload.map((r) => [r.tag, r.value]).sort();
-            assert.deepStrictEqual(rows, [['L1.Mode', 'Auto'], ['L1.Running', true], ['L1.Speed', 125]]);
-            await input(query, { query: [{ tags: ['L1.Speed'], mode: 'raw' }, { mode: 'nope' }] });
-            assert.deepStrictEqual(query.sent[2].payload.map((r) => r.ok), [true, false]);
+        for (const [t, v] of [[0, 120], [2000, 125]]) db.write('L1/Speed', T + t, v);
+        db.write('L1/Mode', T + 2000, 'Auto');
+        db.write('L1/Running', T + 3000, true);
+        assert.ok(await until(async () => (await db.tags()).length === 3));
+
+        const query = make('tsdb-query', { tags: 'L1/Speed', from: '-2h', mode: 'raw' });
+        await ok('query: its own settings, msg.query over them, rows, a level pattern; a batch; an error is the historian\'s message', async () => {
+            assert.deepStrictEqual((await input(query, {})).sent[0].payload['L1/Speed'].v, [120, 125]);
+            const rows = (await input(query, { query: { tags: ['L1/+'], mode: 'last', format: 'rows' } })).sent[0].payload.map((r) => [r.tag, r.value]).sort();
+            assert.deepStrictEqual(rows, [['L1/Mode', 'Auto'], ['L1/Running', true], ['L1/Speed', 125]]);
+            assert.deepStrictEqual((await input(query, { query: [{ tags: ['L1/Speed'], mode: 'raw' }, { mode: 'nope' }] })).sent[0].payload.map((r) => r.ok), [true, false]);
             const bad = await input(query, { query: { mode: 'nope' } });
-            assert.ok(bad && /unknown mode/.test(bad.message));
+            assert.ok(bad.err && /unknown mode/.test(bad.err.message));
+            assert.strictEqual(query.lastStatus.fill, 'red');
         });
-        await ok('a redeploy closes the client, not the database: the same service process, every point there', async () => {
-            const pid = svc.pid;
-            await close(db);
-            db = make('tsdb-config', { id: 'db1', name: 'plant' });
-            await db.engine.ready;
-            assert.strictEqual(db.service.pid, pid, 'the service was not restarted');
-            const q2 = make('tsdb-query', { db: 'db1', tags: 'L1.Speed', from: '-2h', mode: 'raw' });
-            await input(q2, {});
-            assert.deepStrictEqual(q2.sent[0].payload['L1.Speed'].v, [120, 125]);
-        });
-        await ok('two database nodes (another name, another folder): no LOCK crash; one historian, the other folder is said to be unused', async () => {
-            const other = make('tsdb-config', { id: 'dbX', name: 'other' });
-            await other.engine.ready;
-            assert.ok(await until(() => other.warnings.some((w) => /is not used: one historian/.test(w))), JSON.stringify(other.warnings));
-            assert.deepStrictEqual((await other.engine.tags()).map((t) => t.name).sort(), ['L1.Mode', 'L1.Running', 'L1.Speed'], 'the same data');
-            assert.ok(!fs.existsSync(path.join(userDir, 'tsdb', 'other')), 'the second folder is never opened');
-            await close(other);
-            assert.strictEqual((await db.engine.tags()).length, 3, 'the first one still works');
-        });
-        await ok('admin: a dry run, a drop, a broad pattern refused', async () => {
-            const adm = make('tsdb-admin', { db: 'db1', op: 'stats' });
-            await input(adm, {});
-            assert.strictEqual(adm.sent[0].payload.op, 'stats');
-            await input(adm, { payload: { op: 'dropTag', tags: 'L1.M*', dryRun: true } });
-            assert.deepStrictEqual(adm.sent[1].payload.tags, ['L1.Mode']);
-            await input(adm, { payload: { op: 'dropTag', tags: 'L1.Mode' } });
-            assert.ok(!(await db.engine.tags()).some((t) => t.name === 'L1.Mode'));
+
+        await ok('admin: stats, a dry run, a drop, a broad pattern refused', async () => {
+            const adm = make('tsdb-admin', { op: 'stats' });
+            assert.strictEqual((await input(adm, {})).sent[0].payload.op, 'stats');
+            assert.deepStrictEqual((await input(adm, { payload: { op: 'dropTag', tags: 'L1/M*', dryRun: true } })).sent[0].payload.tags, ['L1/Mode']);
+            await input(adm, { payload: { op: 'dropTag', tags: 'L1/Mode' } });
+            assert.ok(!(await db.tags()).some((t) => t.name === 'L1/Mode'));
             const err = await input(adm, { payload: { op: 'dropAll' } });
-            assert.ok(err && /DROP ALL/.test(err.message));
+            assert.ok(err.err && /DROP ALL/.test(err.err.message));
         });
-        await ok('the settings belong to the service: the options of a node no longer change them; a change of the rules (setSettings) restarts the engine in the same service, the data stays', async () => {
-            const pid = svc.pid;
-            await close(db);
-            db = make('tsdb-config', { id: 'db1', name: 'plant', ram: '[{"pattern":"Vib.*","keep":"10s"}]' });
-            await db.engine.ready;
-            assert.deepStrictEqual((await db.engine.getSettings()).settings.rules, [], 'the options of a node are used once, by the first one only');
-            const r = await db.engine.setSettings(Object.assign((await db.engine.getSettings()).settings, { rules: [{ match: 'Vib.*', store: 'ram', keep: '10s' }, { match: 'Plain', store: 'disk', keep: '30d' }] }));
-            assert.deepStrictEqual(r, { ok: true, changed: ['engine', 'rules'] });
-            assert.ok(await until(async () => db.engine.write('Vib.X', Date.now(), 1) && db.engine.write('Plain', Date.now(), 1)));
-            assert.ok(await until(async () => (await db.engine.tags()).some((t) => t.name === 'Plain')));
-            const st = Object.fromEntries((await db.engine.tags()).map((t) => [t.name, t.store]));
-            assert.deepStrictEqual([st['Vib.X'], st.Plain, st['L1.Speed']], ['memory', 'disk', 'disk']);
-            assert.strictEqual(svc.pid, pid);
-        });
-        await ok('the service crashes: a new one starts, the client connects again by itself, every point is there; what was written meanwhile waited in the buffer and arrived', async () => {
+
+        await ok('the service crashes: a new one starts, the nodes answer again, every point is there', async () => {
             const before = svc.pid;
+            // acknowledged = on disk (the service answers a batch after its WAL flush): only then may a crash not lose it
+            assert.ok(await until(() => db.inFlight === 0), 'every point acknowledged');
             svc.crash();
-            assert.ok(await until(() => !db.engine.connected, 5000), 'the client sees the service gone');
-            const during = Date.now();
-            assert.strictEqual(db.engine.write('L1.During', during, 42), true, 'a write while it is down is kept (store and forward)');
-            assert.ok(await until(() => svc.pid && svc.pid !== before && db.engine.connected, 20000), 'a new service, connected again');
-            assert.ok(await until(async () => (await db.engine.query({ tags: ['L1.Speed'], from: T - 1000, to: T + 10000, mode: 'raw' }))['L1.Speed'].v.length === 2, 20000));
-            assert.ok(await until(async () => (await db.engine.query({ tags: ['L1.During'], from: during - 1, to: during + 1, mode: 'raw' }))['L1.During'].v[0] === 42, 20000), 'the point of the gap arrived');
-            assert.strictEqual(db.engine.overload, 0, 'nothing refused');
-            assert.ok(db.engine.write('L1.After', Date.now(), 7));
-            assert.ok(await until(async () => (await db.engine.tags()).some((t) => t.name === 'L1.After')));
+            assert.ok(await until(() => svc.pid && svc.pid !== before && db.connected, 20000), 'a new service, connected again');
+            let last = null;
+            const good = await until(async () => { const r = await input(query, {}); last = r.err ? r.err.message : JSON.stringify(r.sent[0].payload); return !r.err && r.sent[0].payload['L1/Speed'].v.length === 2; }, 20000);
+            assert.ok(good, 'after the restart: ' + last);
         });
-        await close(store);
-        await close(db);
     } finally {
-        if (svc) await svc.stop();
+        await db.close(0).catch(() => {});
+        await svc.stop();
+        host.reset();
         fs.rmSync(userDir, { recursive: true, force: true });
     }
     console.log(`\n${passed} passed\nALL OK`);

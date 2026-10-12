@@ -60,7 +60,7 @@ The type of a tag is fixed by its **first** point. Sending a different type late
 
 ### What is not stored
 
-Objects, arrays, `null`, `undefined`, `NaN`, binary blobs. A nested JSON object has to be split into one tag per field before it gets here; the store node skips nested objects and counts them. High-rate waveforms (vibration at kHz) are not what a tag historian is for.
+Objects, arrays, `null`, `undefined`, `NaN`, binary blobs. A nested JSON object has to be split into one tag per field before it gets here; Sparkplug values are numbers, booleans and text; a DataSet, Bytes, a File or a Template is not stored. High-rate waveforms (vibration at kHz) are not what a tag historian is for.
 
 ### Examples
 
@@ -75,16 +75,8 @@ Objects, arrays, `null`, `undefined`, `NaN`, binary blobs. A nested JSON object 
 
 ## Quick start
 
-In Node-RED, add a **tsdb-config** node (the database), a **tsdb-store** node to write and a **tsdb-query** node to read.
-
-A store node accepts any of these messages:
-
-```js
-{ topic: "Oven1.Temp", payload: 182.4 }                                  // time = now
-{ topic: "Oven1.Temp", payload: 182.4, timestamp: 1767225600000 }        // time given
-{ payload: { "Oven1.Temp": 182.4, "Oven1.Door": false } }                // several tags at once
-{ payload: [{ tag: "Oven1.Temp", ts: 1767225600000, value: 182.4 }] }    // a batch
-```
+In Node-RED there is nothing to add for writing: the historian (a service Node-RED starts) listens to Sparkplug B and stores what the
+rules of the **Historian** tab let through. To read, a **tsdb-query** node; to manage, a **tsdb-admin** node. There is no database node.
 
 From JavaScript, through the worker client:
 
@@ -106,27 +98,23 @@ await db.close();                                          // flushes, checkpoin
 
 | Node | Purpose |
 |---|---|
-| **tsdb-config** | A client of the [historian service](#the-historian-service-node-reds-nodes-are-only-clients): only a name and the folder used once, when the historian has none yet. Everything else is in the Historian tab. A redeploy disconnects it; the historian stays |
-| **tsdb-store** (old) | The historian stores Sparkplug by its rules; this node is for values that are not in Sparkplug. Writes points (the message shapes above). Options: tag prefix; *changes only* (a value equal to the previous one is not stored). Otherwise every value is stored as it arrives. If the historian is overloaded or down the message ends with an error; it is never dropped silently. |
 | **tsdb-query** | The node's settings are a query; `msg.query` overrides any field (use it for options the form does not show, such as `value`, `per`, `reset`). The result is `msg.payload`. |
 | **tsdb-admin** | `msg.payload = { op, ... }`: list tags, stats, diagnose, delete, compact, verify. See [Administration](#administration). |
 
 ## The historian service: Node-RED's nodes are only clients
 
 The database is held by **one process of its own**, the historian service (`lib/service.js`), like the data archive of PI. Node-RED starts it (`lib/host.js`) the first time a
-`tsdb-config` node is created, as a child process; it ends when Node-RED ends. The nodes connect to it over TCP (`lib/remote.js`, the same functions as the engine:
+`tsdb-query` / `tsdb-admin` node is loaded (the nodes package starts it), as a child process; it ends when Node-RED ends. The nodes connect to it over TCP (`lib/remote.js`, the same functions as the engine:
 `write`, `query`, `queryBatch`, `admin`, `tags`, `checkpoint`, `retention`).
 
-- A deploy, a flows file switched, two database nodes: none of it opens or closes the folder. A redeploy closes the client only (its last points go out first).
-- **One historian for the application.** The folder and the options are the service's: `<userDir>/historian-service/historian.json` (`{ dir, opts }`). The first database node
-  that connects fills it in (its folder: existing data stays where it is). A database node with another folder is told that its folder is not used; one with other options
-  (RAM patterns, retention, WAL, checkpoint) restarts the engine with them.
+- A deploy or a flows file switched never opens or closes the folder: the nodes of a Node-RED process share ONE client (`lib/host.js` `client()`).
+- **One historian for the application.** The folder and the settings are the service's: `<userDir>/historian-service/historian.json`. With none
+  yet, a new historian is made in `<userDir>/tsdb/historian` (`tsdbService.dir` in settings.js names another), Sparkplug off and no rules.
 - **Never down for good.** If the engine's worker stops (an error opening the folder, a crash) the service opens it again (1 s, doubling up to 30 s). If the service process
   stops, Node-RED starts a new one; the clients connect again by themselves.
-- **Store and forward** (`lib/buffer.js`): what is written while the service is not reachable waits in a file of the database node
-  (`<userDir>/historian-service/buffer/<node id>.buf`) and is sent when it is back, **in the order written**: the new points queue behind the
-  buffer until it is empty (the engine refuses a point older than the last one of its tag). The file survives a restart of Node-RED. The
-  store node's status shows the points waiting. Full (`tsdbService.bufferMB`, default 512 MB): refused and said.
+- **Store and forward** (`lib/buffer.js`): what is written while the service is not reachable waits in a file of that client
+  (`bufferFile`) and is sent when it is back, **in the order written**: the new points queue behind the
+  buffer until it is empty (the engine refuses a point older than the last one of its tag). The file survives a restart. Full (`tsdbService.bufferMB`, default 512 MB): refused and said.
 - **An acknowledgement means "on disk".** The service answers a batch only after the engine's next WAL flush (`walFlushMs`), so a crash of
   the service loses nothing a client has already let go of; a batch not acknowledged when the connection goes is sent again (the same
   time and value: a replace). Tested by killing the service in the middle of a stream: every point once, in order.
@@ -142,7 +130,7 @@ The database is held by **one process of its own**, the historian service (`lib/
 | `tsdbService.host` | `127.0.0.1` | where it listens (and where the nodes connect) |
 | `tsdbService.home` | `<userDir>/historian-service` | its settings file and token |
 | `tsdbService.token` | made once | the token clients must give |
-| `tsdbService.bufferMB` | `512` | the most a database node keeps on disk while the service is not reachable |
+| `tsdbService.dir` | `tsdb/historian` | the folder of a new historian (relative to the userDir) |
 
 - **Modules.** The event engine runs in the same service (`@kufayeka/node-red-event-engine/lib/service-module.js`): a client names the module in
   its hello and the service loads it once (only a `lib/service-module.js` of an `@kufayeka` package).
@@ -200,14 +188,14 @@ The historian service listens to **Sparkplug B** itself (`lib/listener.js`, a ho
 - **Changing the settings**: `setSettings` (the Historian tab) checks them and says what is wrong and where (`rules[2]: store is "disk", "ram"
   or "none"`); the folder is not changed there. New rules apply at once; durability, retention and the stored kinds restart the engine (the
   service and its clients stay). The password is kept in the file and never read back; an upload without one keeps it.
-- **An older file** (`{ dir, opts }` of a database node) is brought up once: its RAM patterns and disk rules become rules (RAM first, as the
+- **An older file** (`{ dir, opts }`) is brought up once: its RAM patterns and disk rules become rules (RAM first, as the
   engine read them), its retention and durability are kept, Sparkplug is off.
 
 ## Writing data
 
 ### What is accepted and what is refused
 
-A refused point is counted per tag, the last refusal is kept with its reason, and the store node's status shows it.
+A refused point is counted per tag, the last refusal is kept with its reason (the Historian tab shows what was dropped).
 
 | Case | Result |
 |---|---|
@@ -571,7 +559,7 @@ Index files are trimmed lazily: a file is rewritten only when a quarter of it ha
 
 ### Short-term (RAM) and disk retention
 
-**Every tag is on disk.** There are two separate lists in the database node (and two options, `ram` and `rules`):
+**Every tag is on disk.** The engine has two separate lists (options `ram` and `rules`; the historian service gives it one ordered `policy` built from its rules instead):
 
 | List | Row | What it does |
 |---|---|---|
@@ -707,7 +695,7 @@ npm run soak:gen && npm run soak:verify   # 5 years of data, random queries agai
 | `worker.test.js` | Results through the worker, a free event loop, a hard kill, I/O errors |
 | `admin.test.js` | Delete, compact, storage rules, a crash in the middle of a delete, a restart after a delete in the last two segments |
 | `integrity.test.js` | Bit flips, torn and zero tails, verify and repair, paging |
-| `robust.test.js` | Time 0 and 1970, wrong clocks, NaN, the folder lock, `clippedFrom`, the store node under overload |
+| `robust.test.js` | Time 0 and 1970, wrong clocks, NaN, the folder lock, `clippedFrom` |
 | `chunking.test.js` | Young chunks held in the WAL, cut by size, age and segment end; a crash with them open |
 | `compact.test.js` | Lazy index trimming, a crash in the middle, the retention time budget |
 | `ramswitch.test.js` | The short-term (RAM) patterns: disk -> RAM -> disk keeps the disk data and appends to it again, RAM starts empty, a RAM pattern is not a per-rule choice, an older `store: "memory"` rule still works, admin operations on a RAM tag, through the real historian |

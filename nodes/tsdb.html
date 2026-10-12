@@ -1,65 +1,3 @@
-<!-- ===== tsdb-config: a client of the historian service (its settings are in the Historian tab) ===== -->
-<script type="text/javascript">
-    RED.nodes.registerType('tsdb-config', {
-        category: 'config',
-        defaults: {
-            name: { value: 'historian', required: true },
-            dir: { value: '' }
-        },
-        label: function () { return this.name || 'historian'; }
-    });
-</script>
-<script type="text/html" data-template-name="tsdb-config">
-    <div class="form-row"><label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-config-input-name"></div>
-    <div class="form-row"><label for="node-config-input-dir"><i class="fa fa-folder-o"></i> Folder</label><input type="text" id="node-config-input-dir" placeholder="empty: <userDir>/tsdb/<name>"></div>
-    <div class="form-tips">This node only connects to the historian service. What is stored (the Sparkplug broker, the rules), how long and how safely is set in the <b>Historian</b> tab of the sidebar. The folder is used once: when the historian has no folder yet.</div>
-</script>
-<script type="text/html" data-help-name="tsdb-config">
-    <p><b>Only a client</b> of the historian. The historian is a service Node-RED starts once (it ends with Node-RED): it holds the data, listens to Sparkplug B and stores what its rules let through. A deploy or another flows file does not open or close it. The query and admin nodes use this node to reach it.</p>
-    <p>Its settings (the Sparkplug broker, the rules of what is stored, retention, durability) are in the <b>Historian</b> tab of the sidebar, as JSON: check, apply, download, upload.</p>
-    <h3>Properties</h3>
-    <dl class="message-properties">
-        <dt>Folder <span class="property-type">string</span></dt><dd>Used once: when the historian has no folder yet, the first database node gives it. Empty: <code>&lt;userDir&gt;/tsdb/&lt;name&gt;</code>. A node with another folder is told it is not used (one historian for the application).</dd>
-    </dl>
-</script>
-
-<!-- ===== tsdb-store ===== -->
-<script type="text/javascript">
-    RED.nodes.registerType('tsdb-store', {
-        category: 'storage',
-        color: '#a6bbcf',
-        defaults: {
-            name: { value: '' },
-            db: { value: '', type: 'tsdb-config', required: true },
-            prefix: { value: '' },
-            changesOnly: { value: false }
-        },
-        inputs: 1,
-        outputs: 0,
-        icon: 'db.svg',
-        label: function () { return this.name || 'historian store (old)'; },
-        paletteLabel: 'tsdb store (old)'
-    });
-</script>
-<script type="text/html" data-template-name="tsdb-store">
-    <div class="form-row"><label for="node-input-db"><i class="fa fa-database"></i> Historian</label><input type="text" id="node-input-db"></div>
-    <div class="form-row"><label for="node-input-prefix"><i class="fa fa-sitemap"></i> Tag prefix</label><input type="text" id="node-input-prefix" placeholder="Plant1.Line1."></div>
-    <div class="form-row"><label for="node-input-changesOnly"><i class="fa fa-filter"></i> Changes only</label><input type="checkbox" id="node-input-changesOnly" style="width:auto"></div>
-    <div class="form-row"><label for="node-input-name"><i class="fa fa-tag"></i> Name</label><input type="text" id="node-input-name"></div>
-</script>
-<script type="text/html" data-help-name="tsdb-store">
-    <p><b>Old.</b> The historian stores Sparkplug B by itself, with the rules of the Historian tab. Use this node only for values that are not in Sparkplug; a flow that has it keeps working.</p>
-    <p>Stores points in the historian.</p>
-    <h3>Inputs</h3>
-    <dl class="message-properties">
-        <dt>topic <span class="property-type">string</span></dt><dd>The tag, with <code>payload</code> its value (number, boolean or string) and <code>timestamp</code> its time (ms, Date or ISO; default now).</dd>
-        <dt>payload <span class="property-type">array</span></dt><dd>Or many points: <code>[{ "tag": "Oven1.Temp", "ts": 1791240000000, "value": 182.4 }]</code>.</dd>
-        <dt>payload <span class="property-type">object</span></dt><dd>Or <code>{ "Oven1.Temp": 182.4, "Oven1.Running": true }</code> at <code>msg.timestamp</code> (no topic).</dd>
-    </dl>
-    <h3>Details</h3>
-    <p>A tag's type is set by its first value. A point older than the tag's newest, or of another type, is refused (counted in the status). A nested object is skipped: the core stores ts, tag, value; the asset layer splits objects into tags.</p>
-</script>
-
 <!-- ===== tsdb-query ===== -->
 <script type="text/javascript">
     RED.nodes.registerType('tsdb-query', {
@@ -67,7 +5,6 @@
         color: '#a6bbcf',
         defaults: {
             name: { value: '' },
-            db: { value: '', type: 'tsdb-config', required: true },
             tags: { value: '' },
             from: { value: '-1h' },
             to: { value: 'now' },
@@ -97,7 +34,6 @@
     });
 </script>
 <script type="text/html" data-template-name="tsdb-query">
-    <div class="form-row"><label for="node-input-db"><i class="fa fa-database"></i> Historian</label><input type="text" id="node-input-db"></div>
     <div class="form-row"><label for="node-input-tags"><i class="fa fa-tags"></i> Tags</label><input type="text" id="node-input-tags" placeholder="Oven1.Temp, Line1.*.Speed"></div>
     <div class="form-row"><label for="node-input-from"><i class="fa fa-clock-o"></i> From</label><input type="text" id="node-input-from" style="width:120px"> <label for="node-input-to" style="width:auto;margin-left:10px">to</label> <input type="text" id="node-input-to" style="width:120px"></div>
     <div class="form-row"><label for="node-input-mode"><i class="fa fa-line-chart"></i> Mode</label>
@@ -145,7 +81,6 @@
         color: '#e2a5a5',
         defaults: {
             name: { value: '' },
-            db: { value: '', type: 'tsdb-config', required: true },
             op: { value: 'stats' }
         },
         inputs: 1,
@@ -156,7 +91,6 @@
     });
 </script>
 <script type="text/html" data-template-name="tsdb-admin">
-    <div class="form-row"><label for="node-input-db"><i class="fa fa-database"></i> Historian</label><input type="text" id="node-input-db"></div>
     <div class="form-row"><label for="node-input-op"><i class="fa fa-wrench"></i> Default op</label>
         <select id="node-input-op"><option value="stats">stats</option><option value="tags">tags</option><option value="verify">verify (checks every chunk and summary)</option><option value="compact">compact</option><option value="backup">backup (to &lt;userDir&gt;/tsdb/backups)</option></select>
         <span style="opacity:.7">(a delete is always sent in msg.payload)</span></div>
@@ -247,7 +181,7 @@
         $.getJSON('tsdb/settings').then(function (r) {
             hasSettings = !!r.settings;
             var s = r.settings ? $.extend(true, {}, r.settings) : $.extend(true, {}, EXAMPLE);
-            $dir.html(r.settings ? '<i class="fa fa-folder-o"></i> ' + esc(r.settings.dir) + ' &nbsp; <span style="opacity:.7">' + esc(r.file || '') + '</span>' : '<i class="fa fa-info-circle"></i> No historian yet: Apply creates it in <code>&lt;userDir&gt;/tsdb/historian</code> (or add a database node).');
+            $dir.html(r.settings ? '<i class="fa fa-folder-o"></i> ' + esc(r.settings.dir) + ' &nbsp; <span style="opacity:.7">' + esc(r.file || '') + '</span>' : '<i class="fa fa-info-circle"></i> No historian yet: Apply creates it in <code>&lt;userDir&gt;/tsdb/historian</code>.');
             delete s.dir;
             $text.val(JSON.stringify(s, null, 2));
             dirty = false;

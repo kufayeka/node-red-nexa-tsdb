@@ -59,17 +59,19 @@ const MIN = 60000, HOUR = 3600000, T0 = Date.UTC(2026, 0, 1);
         const types = {}, nodes = {};
         const RED = { settings: { userDir: tmp(), tsdbService: { port: await new Promise((resolve) => { const s = require('net').createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }) } }, nodes: { registerType: (n, f) => { types[n] = f; }, createNode: (node, n) => { node._h = {}; node.on = (ev, f) => { node._h[ev] = f; }; node.status = (s) => { node.lastStatus = s; }; node.error = () => {}; node.log = () => {}; node.warn = () => {}; nodes[n.id] = node; }, getNode: (id) => nodes[id] } };
         require('../nodes/tsdb')(RED);
-        const cfg = {}; types['tsdb-config'].call(cfg, { id: 'c', name: 'b' }); await cfg.engine.ready;
+        const host = require('../lib/host');
+        const hist = host.client(RED); await hist.ready;              // no database node: the nodes ask the historian of the process
         const now = Date.now() - 2 * HOUR;                              // recent: the node's database keeps raw points for 30 days
-        for (let k = 0; k < 60; k++) cfg.engine.write('N', now + k * MIN, k);
-        const qn = {}; types['tsdb-query'].call(qn, { id: 'q', db: 'c', mode: 'range', agg: 'count', from: String(now), to: String(now + 59 * MIN) });
+        for (let k = 0; k < 60; k++) hist.write('N', now + k * MIN, k);
+        const qn = {}; types['tsdb-query'].call(qn, { id: 'q', mode: 'range', agg: 'count', from: String(now), to: String(now + 59 * MIN) });
         const msg = { query: [{ tags: 'N' }, { tags: 'N', agg: ['last'] }, { tags: 'N', mode: 'bogus' }] };
         const sent = await new Promise((res) => qn._h.input(msg, (m) => res(m), (err) => { if (err) res(err); }));
         assert.deepStrictEqual(sent.payload.map((x) => x.ok), [true, true, false]);
         assert.strictEqual(sent.payload[0].result.N.count[0], 60); assert.strictEqual(sent.payload[1].result.N.last[0], 59);
         assert.match(qn.lastStatus.text, /3 queries, 1 failed/);
-        await new Promise((res) => cfg._h.close(res));
-        await cfg.service.stop();
+        await hist.close(0);
+        await host.service(RED).stop();
+        host.reset();
     });
     console.log('\n' + passed + ' passed\nALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

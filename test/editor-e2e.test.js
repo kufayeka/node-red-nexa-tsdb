@@ -40,10 +40,9 @@ const PORT = 1899;
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'nr-tab', version: '0.0.1', private: true }));
     const FLOWS = [
         { id: 'tab', type: 'tab', label: 'T' },
-        { id: 'hist', type: 'tsdb-config', name: 'historian', dir: '' },
         { id: 'hin', type: 'http in', z: 'tab', url: '/q', method: 'get', upload: false, swaggerDoc: '', wires: [['fq']] },
         { id: 'fq', type: 'function', z: 'tab', func: 'msg.query = { tags: [msg.req.query.tag], from: 0, to: Date.now() + 60000, mode: "raw" }; return msg;', outputs: 1, wires: [['nq']] },
-        { id: 'nq', type: 'tsdb-query', z: 'tab', db: 'hist', tags: '', from: '-1h', to: 'now', mode: 'raw', wires: [['hout']] },
+        { id: 'nq', type: 'tsdb-query', z: 'tab', tags: '', from: '-1h', to: 'now', mode: 'raw', wires: [['hout']] },
         { id: 'hout', type: 'http response', z: 'tab', statusCode: '', headers: {}, wires: [] }
     ];
     fs.writeFileSync(path.join(dir, 'flows.json'), JSON.stringify(FLOWS));
@@ -61,7 +60,7 @@ const PORT = 1899;
             const msg = () => js('document.querySelector(".tsdb-msg").textContent');
             const until = async (expr, ms) => { const t = Date.now() + (ms || 15000); while (Date.now() < t) { if (await js(expr)) return true; await wait(200); } return false; };
 
-            await ok('the tab shows the service and the settings of the historian (the folder of the database node, no "dir" in the text)', async () => {
+            await ok('the tab shows the service and the settings of the historian (a new historian in <userDir>/tsdb/historian, no "dir" in the text)', async () => {
                 assert.ok(await until('/Service/.test(document.querySelector(".tsdb-status").textContent) && /Engine \\d/.test(document.querySelector(".tsdb-status").textContent.replace(/[,.]/g, "")) || /points stored/.test(document.querySelector(".tsdb-status").textContent)'), await js('document.querySelector(".tsdb-status").textContent'));
                 const s = JSON.parse(await text());
                 assert.strictEqual(s.version, 2);
