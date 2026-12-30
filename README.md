@@ -215,7 +215,7 @@ A point before 1970-01-01T01:00 is valid and stored like any other.
 | Setting | Default | Meaning |
 |---|---|---|
 | `rawDays` | 30 | Raw points are kept this long. The summaries outlive them. |
-| `indexDays` | 365 | Per-chunk summaries are kept this long. |
+| `indexDays` | 365 | Per-chunk summaries are kept this long, or as long as the raw points of the tag when that is longer. |
 | `walFlushMs` | 1000 | The WAL is written and fsynced this often. A power cut loses at most this much. |
 | `checkpointMs` | 60000 | How often the timer's checkpoint runs. |
 | `chunkMinPoints` | 256 | The timer's checkpoint cuts a chunk only when the open one has this many points, or is older than `maxChunkAgeMs`, or its segment is over. |
@@ -348,7 +348,7 @@ A percentile cannot be merged from summaries, so it reads every raw point of the
 ### Rules the query follows
 
 - **An answer is never silently cut.** A `raw` query with more points than `limit` (default 1 000 000) is an error that says so. With `page: true` it returns `{ t, v, more, next }`, and the next page is `from: next`. An answer larger than `maxPoints` (default 5 000 000) is refused with its reason.
-- **A range older than retention says so.** The answer starts at the oldest kept time and the tag's series carries `clippedFrom`.
+- **A range older than retention says so.** The tag's series carries `clippedFrom`: the answer is complete from that time on, before it points are missing. This also happens when the buckets are finer than what is kept of that time (15 minutes of two years ago, where only hours are left). With `format: "rows"` there is no place for it.
 - **Bad parameters are refused with a reason**, never an internal error.
 
 ## Many queries in one call (batch)
@@ -550,7 +550,7 @@ A summary record is 16 float64 (128 bytes): first, last, min, max (each with its
 | Data | Kept |
 |---|---|
 | Raw points (segments) | `rawDays`, or the tag's rule. Whole segment files are deleted. |
-| Per-chunk summaries (`.r0`) | `indexDays` |
+| Per-chunk summaries (`.r0`) | `indexDays`, and at least as long as the raw points: a chunk is found through its summary |
 | Hour and day summaries (`.r1`, `.r2`) | For ever, unless the tag's rule has a `keep` |
 
 Old periods therefore still answer charts and aggregates (including consumption and energy) from the summaries after their raw points are gone. Aggregates with a custom counter policy, and state aggregates over mixed chunks, need raw points.
@@ -664,7 +664,7 @@ These figures are measured or computed from measured sizes. They are estimates f
 | 1 per 5 seconds | about 2.6 | about 16 MB |
 | 1 per minute | about 5.2 (chunks 1.9, index 3.3) | about 2.7 MB |
 
-A tag that writes slowly makes few, small chunks (about one an hour), so it costs more per point than a fast one but little per year. The per-chunk index is the part to watch: about 12 to 15 MB per tag per year at 1 Hz, kept for `indexDays` (365 by default). Hour summaries add about 1 MB per tag per year and day summaries about 45 KB, kept for ever unless a rule sets `keep`.
+A tag that writes slowly makes few, small chunks (about one an hour), so it costs more per point than a fast one but little per year. The per-chunk index is the part to watch: about 12 to 15 MB per tag per year at 1 Hz, kept for `indexDays` (365 by default) or as long as the raw points, whichever is longer. Hour summaries add about 1 MB per tag per year and day summaries about 45 KB, kept for ever unless a rule sets `keep`.
 
 **Example: 1 000 tags at 1 Hz, default settings.** Raw points for 30 days about 5 GB; per-chunk index for 365 days about 15 GB; hour and day summaries +1 GB per year. About 21 GB in year 1 and about 30 GB in year 10.
 
@@ -697,6 +697,7 @@ npm run soak:gen && npm run soak:verify   # 5 years of data, random queries agai
 | `integrity.test.js` | Bit flips, torn and zero tails, verify and repair, paging |
 | `robust.test.js` | Time 0 and 1970, wrong clocks, NaN, the folder lock, `clippedFrom` |
 | `chunking.test.js` | Young chunks held in the WAL, cut by size, age and segment end; a crash with them open |
+| `oldage.test.js` | A database older than its retention: raw points kept past `indexDays`, verify and repair keep the old hours and days, backup and restore, a tag that stopped two years ago, the last value where only summaries are left, answers that say what they miss |
 | `compact.test.js` | Lazy index trimming, a crash in the middle, the retention time budget |
 | `ramswitch.test.js` | The short-term (RAM) patterns: disk -> RAM -> disk keeps the disk data and appends to it again, RAM starts empty, a RAM pattern is not a per-rule choice, an older `store: "memory"` rule still works, admin operations on a RAM tag, through the real historian |
 | `winfs.test.js` | A busy file (Windows `EPERM`): the rename tries again and gives up with the real error; a retention that cannot rename does not fail the open; a worker whose first open fails with an I/O error tries again and keeps the points, a locked folder is still refused at once; a `keep` rule made shorter between two runs, through the real historian |

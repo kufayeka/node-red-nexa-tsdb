@@ -64,6 +64,8 @@ ok('a pass with a budget compacts at least one tag and goes on from there next t
     e.checkpoint();
     // in front of each tag's real records: 12000 hourly records ending long before them, 3250 of which are past `now - 365 d`
     for (let k = 0; k < TAGS; k++) { const f = path.join(d, 'idx', k + '.r0'), real = fs.readFileSync(f); writeIdx(f, 12000); fs.appendFileSync(f, real); }
+    // the summaries of chunks live as long as the raw points: for this test the raw keep is short while the retention runs
+    e.tags.forEach((g) => { g.rawKeep = 30 * DAY; });
     const sizeOf = (k) => fs.statSync(path.join(d, 'idx', k + '.r0')).size, done = new Set();
     let passes = 0;
     for (let guard = 0; guard < 50 && done.size < TAGS; guard++, passes++) {
@@ -76,6 +78,7 @@ ok('a pass with a budget compacts at least one tag and goes on from there next t
     assert.strictEqual(done.size, TAGS, 'every tag was reached');
     assert.ok(passes <= TAGS + 1, 'round robin: ' + passes + ' passes for ' + TAGS + ' tags');
     for (let k = 0; k < TAGS; k++) assert.ok(sizeOf(k) < 12000 * RECB, 'the expired part of tag ' + k + ' is gone');
+    e.tags.forEach((g) => { g.rawKeep = 36500 * DAY; });
     const r = Q.run(e, { tags: 'T0', from: t0 - 1, to: t0 + 1e6, mode: 'raw' }).T0;
     assert.strictEqual(r.t.length, 200, 'the real points are still answered');
     e.close();

@@ -66,8 +66,10 @@ const busyFs = (code, n) => { let calls = 0; return { calls: () => calls, rename
         await h.gone;
     });
 
-    // the data of a tag: its real records after 12 000 hourly ones, the first 3 250 of them past `indexDays` (a quarter of the file: due)
-    const O = { walSync: false, checkpointMs: 1e9, walFlushMs: 1e9, indexDays: 365, rawDays: 36500, renameBudgetMs: 300 };
+    // the data of a tag: its real records after 12 000 hourly ones, nearly all of them past what is kept (more than a quarter of the file: due)
+    // the summaries of chunks live as long as the raw points: the raw keep reaches just past the real records, so the ones before them are due
+    const rawDays = Math.ceil((Date.now() - tLastOf(12010)) / 86400000) + 2;
+    const O = { walSync: false, checkpointMs: 1e9, walFlushMs: 1e9, indexDays: 365, rawDays, renameBudgetMs: 300 };
     function dueIndex(d) {
         const now = tLastOf(12010), t0 = now - 3 * HOUR;
         const e = new Engine(d, O).open();
@@ -79,10 +81,10 @@ const busyFs = (code, n) => { let calls = 0; return { calls: () => calls, rename
     }
 
     await ok('retention does not fail when it cannot rename: the file is as it was, no .tmp is left, the pass is counted; a later pass compacts it' + (WIN ? '' : ' (no refusal on this platform: it just compacts)'), async () => {
-        const d = tmp(), { f, now, size } = dueIndex(d);
+        const d = tmp(), { f, size } = dueIndex(d);
         const h = await hold(f, 2500);
         const e = new Engine(d, O).open();       // its own retention at open runs on today's clock: everything of this file is due
-        assert.doesNotThrow(() => e.retention(now), 'a busy file is not an error of the engine');
+        assert.doesNotThrow(() => e.retention(), 'a busy file is not an error of the engine');
         if (WIN) {
             assert.strictEqual(fs.statSync(f).size, size, 'the file is untouched');
             assert.ok(!fs.existsSync(f + '.tmp'), 'no .tmp left');
